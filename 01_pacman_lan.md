@@ -1,4 +1,4 @@
-# Requerimiento Pac-Man LAN
+# Requerimiento 01-Pac-Man LAN
 
 ## Arquitectura
 1. Debe ser cliente servidor, donde el servidor es el encargado de manejar la partida y los clientes son los jugadores que se conectan a la partida.

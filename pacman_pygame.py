@@ -25,6 +25,7 @@ def cargar_sonido(nombre_base):
 SONIDOS = {
     "pacman-inicio-partida": cargar_sonido("pacman-inicio-partida"),
     "pacman-come-bolitas": cargar_sonido("pacman-come-bolitas"),
+    "pacman-come-cereza": cargar_sonido("pacman-come-cereza"),
     "pacman-come-fantasma": cargar_sonido("pacman-come-fantasma"),
     "fantasma-come-bolitas": cargar_sonido("fantasma-come-bolitas"),
     "pacman-fin-partida": cargar_sonido("pacman-fin-partida")
@@ -488,16 +489,29 @@ def siguiente_paso_ia(inicio, objetivo):
             distancias[siguiente] = distancias[(x, y)] + 1
             cola.append(siguiente)
 
-    distancia_actual = distancias.get(inicio, -1)
-    pasos_seguros = []
+    movimientos = []
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         siguiente = (inicio[0] + dx, inicio[1] + dy)
-        distancia = distancias.get(siguiente, -1)
-        if valido(*siguiente) and distancia >= distancia_actual:
-            pasos_seguros.append((distancia, (dx, dy)))
-    if not pasos_seguros:
+        if valido(*siguiente):
+            movimientos.append((siguiente, (dx, dy)))
+    if not movimientos:
         return (0, 0)
-    return max(pasos_seguros)[1]
+
+    movimientos_seguros = [
+        (distancias[siguiente], direccion)
+        for siguiente, direccion in movimientos
+        if siguiente != objetivo and siguiente in distancias
+    ]
+    if movimientos_seguros:
+        return max(movimientos_seguros)[1]
+
+    movimientos_alternativos = [
+        direccion for siguiente, direccion in movimientos
+        if siguiente != objetivo
+    ]
+    if movimientos_alternativos:
+        return movimientos_alternativos[0]
+    return movimientos[0][1]
 
 
 def actualizar_partida():
@@ -521,6 +535,7 @@ def actualizar_partida():
         human_ids = {0} | set(server_connections.keys())
     STATE["player_count"] = len(human_ids)
     STATE["ai_players"] = [player_id not in human_ids for player_id in range(MAX_JUGADORES)]
+    posiciones_antes = [tuple(pos) for pos in STATE["positions"]]
     for player_id in range(MAX_JUGADORES):
         if not STATE["alive"][player_id] or now - last_move[player_id] < 115:
             continue
@@ -560,7 +575,7 @@ def actualizar_partida():
             super_dots.remove(tile)
             STATE["scores"][player_id] += 50
             nombre_sonido = (
-                "pacman-come-bolitas" if player_id == pacman_id
+                "pacman-come-cereza" if player_id == pacman_id
                 else "fantasma-come-bolitas"
             )
             publicar_sonido(nombre_sonido)
@@ -578,14 +593,13 @@ def actualizar_partida():
     for player_id in range(MAX_JUGADORES):
         if player_id == pacman_id or not STATE["alive"][player_id]:
             continue
-        if STATE["positions"][player_id] == pacman_pos:
-            STATE["lives"][player_id] -= 1
+        pacman_alcanzo_posicion = (
+            pacman_pos != posiciones_antes[pacman_id]
+            and posiciones_antes[player_id] == pacman_pos
+        )
+        if STATE["positions"][player_id] == pacman_pos or pacman_alcanzo_posicion:
+            STATE["alive"][player_id] = False
             publicar_sonido("pacman-come-fantasma")
-            if STATE["lives"][player_id] <= 0:
-                STATE["alive"][player_id] = False
-            else:
-                STATE["positions"][player_id] = POS_FANTASMAS[player_id - 1][:]
-                input_directions[player_id] = (0, 0)
 
     ghosts_alive = [
         player_id for player_id in range(MAX_JUGADORES)
