@@ -147,6 +147,7 @@ client_socket = None
 client_stream = None
 network_threads = []
 input_directions = [(0, 0)] * MAX_JUGADORES
+objetivos_ia = [None] * MAX_JUGADORES
 last_move = [0] * MAX_JUGADORES
 survival_clock = [0] * MAX_JUGADORES
 sound_event_id = 0
@@ -440,7 +441,7 @@ def dibujar_partida(state, own_id):
 
 
 def comenzar_partida():
-    global STATE, input_directions, last_move, survival_clock
+    global STATE, input_directions, objetivos_ia, last_move, survival_clock
     scores = STATE["scores"][:]
     with server_lock:
         human_ids = {0} | set(server_connections.keys())
@@ -455,6 +456,7 @@ def comenzar_partida():
     last_move = [now] * MAX_JUGADORES
     survival_clock = [now] * MAX_JUGADORES
     input_directions = [(0, 0)] * MAX_JUGADORES
+    objetivos_ia = [None] * MAX_JUGADORES
     STATE["directions"] = [list(d) for d in input_directions]
     publicar_sonido("pacman-inicio-partida")
 
@@ -477,41 +479,59 @@ def terminar_partida(mensaje):
     publicar_sonido("pacman-fin-partida")
 
 
-def siguiente_paso_ia(inicio, objetivo):
-    distancias = {objetivo: 0}
+def siguiente_paso_ia(inicio, objetivo, destino=None):
+    distancias_pacman = {objetivo: 0}
     cola = deque([objetivo])
     while cola:
         x, y = cola.popleft()
         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             siguiente = (x + dx, y + dy)
-            if siguiente in distancias or not valido(*siguiente):
+            if siguiente in distancias_pacman or not valido(*siguiente):
                 continue
-            distancias[siguiente] = distancias[(x, y)] + 1
+            distancias_pacman[siguiente] = distancias_pacman[(x, y)] + 1
             cola.append(siguiente)
 
-    movimientos = []
-    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        siguiente = (inicio[0] + dx, inicio[1] + dy)
-        if valido(*siguiente):
-            movimientos.append((siguiente, (dx, dy)))
-    if not movimientos:
-        return (0, 0)
+    distancias = {inicio: 0}
+    anteriores = {}
+    cola = deque([inicio])
+    while cola:
+        x, y = cola.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            siguiente = (x + dx, y + dy)
+            if (
+                siguiente == objetivo
+                or siguiente in distancias
+                or not valido(*siguiente)
+            ):
+                continue
+            distancias[siguiente] = distancias[(x, y)] + 1
+            anteriores[siguiente] = (x, y)
+            cola.append(siguiente)
 
-    movimientos_seguros = [
-        (distancias[siguiente], direccion)
-        for siguiente, direccion in movimientos
-        if siguiente != objetivo and siguiente in distancias
-    ]
-    if movimientos_seguros:
-        return max(movimientos_seguros)[1]
+    if (
+        destino not in distancias
+        or destino == inicio
+        or distancias_pacman.get(destino, 0) <= 3
+    ):
+        destinos_seguros = [
+            posicion for posicion in distancias
+            if posicion != inicio and posicion in distancias_pacman
+        ]
+        if not destinos_seguros:
+            return (0, 0), None
+        destino = max(
+            destinos_seguros,
+            key=lambda posicion: (
+                distancias_pacman[posicion],
+                distancias[posicion],
+                posicion,
+            ),
+        )
 
-    movimientos_alternativos = [
-        direccion for siguiente, direccion in movimientos
-        if siguiente != objetivo
-    ]
-    if movimientos_alternativos:
-        return movimientos_alternativos[0]
-    return movimientos[0][1]
+    siguiente = destino
+    while anteriores[siguiente] != inicio:
+        siguiente = anteriores[siguiente]
+    return (siguiente[0] - inicio[0], siguiente[1] - inicio[1]), destino
 
 
 def actualizar_partida():
@@ -545,9 +565,10 @@ def actualizar_partida():
         ):
             continue
         if player_id != pacman_id and STATE["ai_players"][player_id]:
-            input_directions[player_id] = siguiente_paso_ia(
+            input_directions[player_id], objetivos_ia[player_id] = siguiente_paso_ia(
                 tuple(STATE["positions"][player_id]),
                 tuple(STATE["positions"][pacman_id]),
+                objetivos_ia[player_id],
             )
         dx, dy = input_directions[player_id]
         if (dx, dy) != (0, 0):
