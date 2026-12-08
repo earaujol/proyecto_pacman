@@ -4,6 +4,7 @@ import socket
 import sys
 import threading
 import os
+import random
 from collections import deque
 
 import pygame
@@ -39,6 +40,8 @@ ANCHO = COLUMNAS * TAM
 ALTO = FILAS * TAM + 145
 PUERTO = 50505
 MAX_JUGADORES = 5
+TOTAL_RONDAS = 5
+DEMORA_ENTRE_RONDAS_MS = 3000
 
 pantalla = pygame.display.set_mode((ANCHO, ALTO))
 pygame.display.set_caption("PAC-MAN LAN")
@@ -129,6 +132,8 @@ def nuevo_estado(pacman_id=0):
         "super_dots": [list(p) for p in especiales],
         "pacman_id": pacman_id,
         "end_message": "",
+        "round": 1,
+        "round_finished_at": 0,
         "directions": [[1, 0] for _ in range(MAX_JUGADORES)],
     }
     
@@ -424,8 +429,9 @@ def dibujar_partida(state, own_id):
         for i in range(MAX_JUGADORES)
     )
     restante_seg = state.get("remaining_seconds", 300)
-    screen_text = "TIEMPO: {}s | TU ROL: {} | Vidas: {}".format(
-        restante_seg, own_role, state["lives"][own_id]
+    screen_text = "RONDA: {}/{} | TIEMPO: {}s | TU ROL: {} | Vidas: {}".format(
+        state.get("round", 1), TOTAL_RONDAS, restante_seg, own_role,
+        state["lives"][own_id]
     )
     pantalla.blit(FUENTE.render(screen_text, True, AMARILLO), (10, FILAS * TAM + 8))
     pantalla.blit(FUENTE_PEQUENA.render(score_line, True, BLANCO), (10, FILAS * TAM + 39))
@@ -440,16 +446,21 @@ def dibujar_partida(state, own_id):
     pygame.display.flip()
 
 
-def comenzar_partida():
+def comenzar_partida(ronda=1):
     global STATE, input_directions, objetivos_ia, last_move, survival_clock
     scores = STATE["scores"][:]
     with server_lock:
         human_ids = {0} | set(server_connections.keys())
-    STATE = nuevo_estado(0)
+    pacman_candidates = list(range(MAX_JUGADORES))
+    if ronda > 1:
+        pacman_candidates.remove(STATE["pacman_id"])
+    pacman_id = random.choice(pacman_candidates)
+    STATE = nuevo_estado(pacman_id)
     STATE["scores"] = scores
     STATE["player_count"] = len(human_ids)
     STATE["ai_players"] = [player_id not in human_ids for player_id in range(MAX_JUGADORES)]
     STATE["phase"] = "playing"
+    STATE["round"] = ronda
     now = pygame.time.get_ticks()
     STATE["started_at"] = now
     STATE["remaining_seconds"] = 300
@@ -463,18 +474,23 @@ def comenzar_partida():
 
 def terminar_partida(mensaje):
     STATE["phase"] = "finished"
-    mejor_puntuacion = max(STATE["scores"])
-    ganadores = [
-        ("Fantasma IA {}".format(player_id) if STATE["ai_players"][player_id]
-         else "Jugador {}".format(player_id + 1))
-        for player_id, score in enumerate(STATE["scores"])
-        if score == mejor_puntuacion
-    ]
-    if len(ganadores) == 1:
-        resultado = "Ganador: {}".format(ganadores[0])
+    STATE["round_finished_at"] = pygame.time.get_ticks()
+    ronda = STATE["round"]
+    if ronda < TOTAL_RONDAS:
+        STATE["end_message"] = "RONDA {}/{} COMPLETADA".format(ronda, TOTAL_RONDAS)
     else:
-        resultado = "Empate: {}".format(", ".join(ganadores))
-    STATE["end_message"] = "{} ({} puntos)".format(resultado, mejor_puntuacion)
+        mejor_puntuacion = max(STATE["scores"])
+        ganadores = [
+            "IA {}".format(player_id + 1) if STATE["ai_players"][player_id]
+            else "Jugador {}".format(player_id + 1)
+            for player_id, score in enumerate(STATE["scores"])
+            if score == mejor_puntuacion
+        ]
+        if len(ganadores) == 1:
+            resultado = "Ganador: {}".format(ganadores[0])
+        else:
+            resultado = "Empate: {}".format(", ".join(ganadores))
+        STATE["end_message"] = "{} ({} puntos)".format(resultado, mejor_puntuacion)
     STATE["end_reason"] = mensaje
     publicar_sonido("pacman-fin-partida")
 
@@ -534,6 +550,34 @@ def siguiente_paso_ia(inicio, objetivo, destino=None):
     return (siguiente[0] - inicio[0], siguiente[1] - inicio[1]), destino
 
 
+def siguiente_paso_hacia_objetivos(inicio, objetivos):
+    objetivos = {tuple(posicion) for posicion in objetivos}
+    objetivos.discard(inicio)
+    distancias = {inicio: 0}
+    anteriores = {}
+    cola = deque([inicio])
+    destino = None
+
+    while cola:
+        posicion = cola.popleft()
+        if posicion in objetivos:
+            destino = posicion
+            break
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            siguiente = (posicion[0] + dx, posicion[1] + dy)
+            if siguiente in distancias or not valido(*siguiente):
+                continue
+            distancias[siguiente] = distancias[posicion] + 1
+            anteriores[siguiente] = posicion
+            cola.append(siguiente)
+
+    if destino is None:
+        return (0, 0)
+    while anteriores[destino] != inicio:
+        destino = anteriores[destino]
+    return (destino[0] - inicio[0], destino[1] - inicio[1])
+
+
 def actualizar_partida():
     global STATE
     now = pygame.time.get_ticks()
@@ -564,12 +608,29 @@ def actualizar_partida():
             and STATE["positions"][player_id] == STATE["positions"][pacman_id]
         ):
             continue
-        if player_id != pacman_id and STATE["ai_players"][player_id]:
-            input_directions[player_id], objetivos_ia[player_id] = siguiente_paso_ia(
-                tuple(STATE["positions"][player_id]),
-                tuple(STATE["positions"][pacman_id]),
-                objetivos_ia[player_id],
-            )
+        if STATE["ai_players"][player_id]:
+            posicion = tuple(STATE["positions"][player_id])
+            if player_id == pacman_id:
+                fantasmas = [
+                    tuple(STATE["positions"][ghost_id])
+                    for ghost_id in range(MAX_JUGADORES)
+                    if ghost_id != pacman_id and STATE["alive"][ghost_id]
+                ]
+                objetivos = fantasmas or STATE["dots"] + STATE["super_dots"]
+                input_directions[player_id] = siguiente_paso_hacia_objetivos(
+                    posicion, objetivos
+                )
+            elif STATE["ai_players"][pacman_id]:
+                input_directions[player_id] = siguiente_paso_hacia_objetivos(
+                    posicion, [tuple(STATE["positions"][pacman_id])]
+                )
+                objetivos_ia[player_id] = None
+            else:
+                input_directions[player_id], objetivos_ia[player_id] = siguiente_paso_ia(
+                    posicion,
+                    tuple(STATE["positions"][pacman_id]),
+                    objetivos_ia[player_id],
+                )
         dx, dy = input_directions[player_id]
         if (dx, dy) != (0, 0):
             STATE["directions"][player_id] = [dx, dy]
@@ -618,7 +679,15 @@ def actualizar_partida():
             pacman_pos != posiciones_antes[pacman_id]
             and posiciones_antes[player_id] == pacman_pos
         )
-        if STATE["positions"][player_id] == pacman_pos or pacman_alcanzo_posicion:
+        fantasma_alcanzo_posicion = (
+            STATE["positions"][player_id] != posiciones_antes[player_id]
+            and posiciones_antes[pacman_id] == STATE["positions"][player_id]
+        )
+        if (
+            STATE["positions"][player_id] == pacman_pos
+            or pacman_alcanzo_posicion
+            or fantasma_alcanzo_posicion
+        ):
             STATE["alive"][player_id] = False
             publicar_sonido("pacman-come-fantasma")
 
@@ -770,6 +839,12 @@ while running:
         STATE["player_count"] = count
         if STATE["phase"] == "playing":
             actualizar_partida()
+        elif (
+            STATE["phase"] == "finished"
+            and STATE["round"] < TOTAL_RONDAS
+            and pygame.time.get_ticks() - STATE["round_finished_at"] >= DEMORA_ENTRE_RONDAS_MS
+        ):
+            comenzar_partida(STATE["round"] + 1)
         if pygame.time.get_ticks() - last_broadcast >= 66:
             enviar_estado()
             last_broadcast = pygame.time.get_ticks()

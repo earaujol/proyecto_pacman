@@ -8,9 +8,9 @@ Proyecto integrador de **Lógica de Programación** · UIDE · Fase 3: Entorno d
 
 ## El juego
 
-Pac-Man competitivo en red LAN con arquitectura cliente-servidor. El anfitrión controla a Pac-Man; pueden conectarse hasta cuatro clientes para controlar fantasmas y los lugares faltantes se completan con fantasmas IA. La partida puede comenzar con entre uno y cinco jugadores conectados. Todos comienzan con tres vidas. Al tocar a Pac-Man, cada fantasma pierde una vida y reaparece mientras conserve vidas; Pac-Man no pierde vidas. Las bolitas dan 50 puntos, los fantasmas vivos reciben 20 puntos cada cinco segundos y los que sobrevivan hasta el final reciben 200 puntos extra. Gana quien acumule más puntos.
+Pac-Man competitivo en red LAN con arquitectura cliente-servidor. Pueden conectarse hasta cuatro clientes para jugar con el anfitrión; los lugares faltantes se completan con IA. En cada ronda se sortea cuál de los cinco participantes será Pac-Man, así que también puede ser una IA. Si Pac-Man es IA, persigue a los fantasmas y recoge las bolitas que encuentra en su camino. Todos comienzan con tres vidas. Al tocar a Pac-Man, cada fantasma pierde una vida y reaparece mientras conserve vidas; Pac-Man no pierde vidas. Las bolitas dan 50 puntos, los fantasmas vivos reciben 20 puntos cada cinco segundos y los que sobrevivan hasta el final reciben 200 puntos extra. Gana quien acumule más puntos.
 
-La partida termina cuando Pac-Man elimina todos los fantasmas o al cumplirse 300 segundos. Para crear una sala, inicia el juego y pulsa `H`; los clientes se conectan con `J` usando la IP del anfitrión. El anfitrión pulsa `ESPACIO` para iniciar la partida.
+Cada ronda termina cuando Pac-Man elimina todos los fantasmas o al cumplirse 300 segundos. Se juegan 5 rondas: entre rondas el tablero se reinicia automáticamente después de 3 segundos y los puntos se conservan. Al terminar la quinta ronda, gana quien tenga más puntos acumulados. Para crear una sala, inicia el juego y pulsa `H`; los clientes se conectan con `J` usando la IP del anfitrión. El anfitrión pulsa `ESPACIO` para iniciar la partida.
 
 ## Estructura del repositorio
 
